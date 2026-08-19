@@ -64,6 +64,19 @@ pip install -r requirements.txt
 python -c "import nltk; nltk.download('punkt', quiet=True)"
 ```
 
+### Docker Setup (Containerized Execution)
+
+Run the entire market intelligence pipeline in an isolated Docker container with pre-configured headless Chrome and dependencies:
+
+```bash
+# Option 1: Docker Compose (Recommended)
+docker-compose up --build
+
+# Option 2: Docker CLI
+docker build -t market-intelligence .
+docker run --rm -v $(pwd)/data:/app/data market-intelligence
+```
+
 ## Usage
 
 ### End-to-End Pipeline (Live Scraping by Default)

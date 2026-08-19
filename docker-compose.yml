@@ -1,0 +1,16 @@
+version: '3.8'
+
+services:
+  market-intelligence:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: market-intelligence:latest
+    container_name: market_intelligence_pipeline
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./config:/app/config
+    environment:
+      - PYTHONUNBUFFERED=1
+    command: python scripts/run_pipeline.py

@@ -54,21 +54,66 @@ def test_engagement_metric_parsing():
 
 def test_timestamp_strict_validation():
     from datetime import datetime, timedelta, timezone
-    from src.collector.scraper import TwitterScraper
+    from src.collector.scraper import TwitterScraper, parse_timestamp_str
 
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(hours=24)
 
     # Valid timestamp within 24h
-    valid_ts = TwitterScraper._parse_timestamp(now.strftime("%b %d, %Y · %I:%M %p"))
+    valid_ts = TwitterScraper._parse_timestamp(now.strftime("%Y-%m-%d %H:%M:%S"))
     assert valid_ts != ""
+
+    # Relative timestamps
+    rel_2h = parse_timestamp_str("2h")
+    assert rel_2h != ""
+    dt_2h = datetime.fromisoformat(rel_2h)
+    assert (now - dt_2h).total_seconds() >= 7100
+
+    rel_15m = parse_timestamp_str("15m ago")
+    assert rel_15m != ""
 
     # Old timestamp > 24h
     old_dt = now - timedelta(hours=48)
-    old_ts = TwitterScraper._parse_timestamp(old_dt.strftime("%b %d, %Y · %I:%M %p"))
+    old_ts = TwitterScraper._parse_timestamp(old_dt.strftime("%Y-%m-%d %H:%M:%S"))
     dt_parsed = datetime.fromisoformat(old_ts.replace("Z", "+00:00"))
     assert dt_parsed < cutoff
 
     # Invalid timestamp string
     invalid_ts = TwitterScraper._parse_timestamp("Invalid date string")
     assert invalid_ts == ""
+
+
+def test_parquet_storage_roundtrip(tmp_path):
+    from src.processing.storage import ParquetStorage
+
+    cfg = {
+        "storage": {
+            "raw_dir": str(tmp_path / "raw"),
+            "processed_dir": str(tmp_path / "processed"),
+            "output_dir": str(tmp_path / "output"),
+            "parquet_compression": "snappy",
+        }
+    }
+    storage = ParquetStorage(cfg)
+    records = [
+        {
+            "tweet_id": "101",
+            "username": "trader1",
+            "timestamp": "2026-08-19T12:00:00+00:00",
+            "content": "Nifty breakout #nifty50",
+            "content_clean": "nifty breakout #nifty50",
+            "likes": 10,
+            "retweets": 2,
+            "replies": 1,
+            "mentions": ["zerodha"],
+            "hashtags": ["nifty50"],
+            "source_hashtag": "#nifty50",
+            "collected_at": "2026-08-19T12:05:00+00:00",
+        }
+    ]
+    p_file = storage.save_processed(records, filename="test.parquet")
+    df = storage.load(p_file)
+
+    assert len(df) == 1
+    assert df.iloc[0]["tweet_id"] == "101"
+    assert "nifty50" in df.iloc[0]["hashtags"]

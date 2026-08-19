@@ -26,6 +26,8 @@ logger = get_logger("scraper")
 HASHTAG_RE = re.compile(r"#\w+", re.UNICODE)
 MENTION_RE = re.compile(r"@\w+", re.UNICODE)
 ENGAGEMENT_RE = re.compile(r"([\d\.,]+\s*[kmbKMB]?)")
+RELATIVE_TIME_RE = re.compile(r"^(\d+)\s*([smhd])(?:\s*ago)?$", re.IGNORECASE)
+RELATIVE_TIME_WORDS_RE = re.compile(r"^(\d+)\s*(second|minute|hour|day)s?\s*ago$", re.IGNORECASE)
 
 
 def parse_engagement_number(text: str) -> int:
@@ -45,6 +47,69 @@ def parse_engagement_number(text: str) -> int:
         return int(float(clean))
     except ValueError:
         return 0
+
+
+def parse_timestamp_str(title: str) -> str:
+    """Convert Nitter/Twitter date title or relative string to UTC ISO format. Returns empty string if unparseable."""
+    if not title:
+        return ""
+    title = title.strip()
+    now = datetime.now(timezone.utc)
+
+    if title.lower() in ("now", "just now"):
+        return now.isoformat()
+
+    # Compact relative formats: "15m", "2h", "1d", "30s"
+    m_rel = RELATIVE_TIME_RE.match(title)
+    if m_rel:
+        num = int(m_rel.group(1))
+        unit = m_rel.group(2).lower()
+        if unit == "s":
+            dt = now - timedelta(seconds=num)
+        elif unit == "m":
+            dt = now - timedelta(minutes=num)
+        elif unit == "h":
+            dt = now - timedelta(hours=num)
+        elif unit == "d":
+            dt = now - timedelta(days=num)
+        else:
+            dt = now
+        return dt.isoformat()
+
+    # Verbose relative formats: "3 hours ago", "10 minutes ago"
+    m_words = RELATIVE_TIME_WORDS_RE.match(title)
+    if m_words:
+        num = int(m_words.group(1))
+        unit = m_words.group(2).lower()
+        if unit == "second":
+            dt = now - timedelta(seconds=num)
+        elif unit == "minute":
+            dt = now - timedelta(minutes=num)
+        elif unit == "hour":
+            dt = now - timedelta(hours=num)
+        elif unit == "day":
+            dt = now - timedelta(days=num)
+        else:
+            dt = now
+        return dt.isoformat()
+
+    # Absolute date formats
+    for fmt in (
+        "%b %d, %Y · %I:%M %p %Z",
+        "%b %d, %Y · %I:%M %p",
+        "%b %d, %Y %I:%M %p",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+        "%d %b %Y %H:%M:%S",
+    ):
+        try:
+            cleaned_title = title.replace("·", " ").replace("UTC", "").strip()
+            dt = datetime.strptime(cleaned_title, fmt)
+            return dt.replace(tzinfo=timezone.utc).isoformat()
+        except ValueError:
+            continue
+
+    return ""
 
 
 class TwitterScraper:
@@ -167,6 +232,15 @@ class TwitterScraper:
             return None
 
         self._seen_ids.add(tweet_id)
+        likes, retweets, replies = self._parse_engagement(item)
+        hashtags = HASHTAG_RE.findall(content)
+        mentions = [m.lstrip("@") for m in MENTION_RE.findall(content)]
+
+        dedup_key = f"{tweet_id}:{hashlib.sha256(content.encode()).hexdigest()[:16]}"
+        if dedup_key in self._seen_ids or not self.dedup.add(dedup_key):
+            return None
+
+        self._seen_ids.add(tweet_id)
         self._seen_ids.add(dedup_key)
 
         return TweetRecord(
@@ -186,19 +260,7 @@ class TwitterScraper:
     @staticmethod
     def _parse_timestamp(title: str) -> str:
         """Convert Nitter date title to ISO format. Returns empty string if unparseable."""
-        if not title:
-            return ""
-        for fmt in (
-            "%b %d, %Y · %I:%M %p %Z",
-            "%b %d, %Y · %I:%M %p",
-            "%Y-%m-%d %H:%M:%S",
-        ):
-            try:
-                dt = datetime.strptime(title.replace("·", "·").strip(), fmt)
-                return dt.replace(tzinfo=timezone.utc).isoformat()
-            except ValueError:
-                continue
-        return ""
+        return parse_timestamp_str(title)
 
     @staticmethod
     def _parse_engagement(item) -> tuple[int, int, int]:
