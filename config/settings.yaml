@@ -23,7 +23,7 @@ collection:
   max_delay_seconds: 8.0
 
   # Retry configuration
-  max_retries: 5
+  max_retries: 2
   backoff_factor: 2.0
 
   # Browser settings
@@ -33,8 +33,14 @@ collection:
   scroll_pause_seconds: 2.0
   max_scroll_attempts: 50
 
-  # Nitter mirror instances (free Twitter frontend, no API key)
+  # Nitter mirror instances (exclusive list)
   nitter_instances:
+    - "https://nitter.tiekoetter.com"
+    - "https://nitter.privacyredirect.com"
+    - "https://nitter.catsarch.com"
+    - "https://nitter.kareem.one"
+    - "https://nitter.space"
+    - "https://nitter.net"
     - "https://nitter.poast.org"
     - "https://nitter.privacydev.net"
     - "https://nitter.cz"

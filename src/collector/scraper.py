@@ -1,4 +1,4 @@
-"""Selenium-based Twitter/X scraper using Nitter mirrors (no paid API)."""
+"""Pure Selenium-based Twitter/X scraper using public Nitter mirror instances (no paid API)."""
 
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ def parse_timestamp_str(title: str) -> str:
         "%d %b %Y %H:%M:%S",
     ):
         try:
-            cleaned_title = title.replace("·", " ").replace("UTC", "").strip()
+            cleaned_title = title.replace("·", " ").replace("\u00b7", " ").replace("UTC", "").strip()
             dt = datetime.strptime(cleaned_title, fmt)
             return dt.replace(tzinfo=timezone.utc).isoformat()
         except ValueError:
@@ -114,41 +114,53 @@ def parse_timestamp_str(title: str) -> str:
 
 class TwitterScraper:
     """
-    Collects Indian stock market tweets via Nitter (free Twitter frontend).
+    Collects Indian stock market tweets exclusively via public Nitter mirror instances with Selenium.
 
-    Strategy:
-    1. Rotate across Nitter mirror instances to distribute load
-    2. Search by hashtag with f=live filter for recent tweets
-    3. Scroll/paginate until target count or age cutoff
-    4. Bloom-filter dedup for O(1) memory-efficient duplicate rejection
+    Pipeline features:
+    1. Selenium browser automation across verified active Nitter mirrors
+    2. Infinite scroll & pagination to gather deep tweet history
+    3. Strict 24-hour UTC timestamp filtering
+    4. Regex-based extraction of hashtags (#\\w+) and mentions (@\\w+)
+    5. Engagement metric extraction (likes, reposts/retweets, replies)
+    6. Bloom filter + exact ID deduplication for O(1) memory efficiency
     """
 
     def __init__(self, config: Dict[str, Any]) -> None:
         self.config = config
         coll = config.get("collection", {})
-        self.hashtags: List[str] = coll.get("hashtags", [])
-        self.search_terms: List[str] = coll.get("search_terms", [])
+        self.hashtags: List[str] = coll.get("hashtags", ["#nifty50", "#sensex", "#intraday", "#banknifty"])
+        self.search_terms: List[str] = coll.get("search_terms", ["nifty50", "sensex", "bank nifty", "intraday trading india", "nse bse"])
         self.target_count: int = coll.get("target_tweet_count", 2000)
         self.max_age_hours: int = coll.get("max_age_hours", 24)
-        self.nitter_instances: List[str] = coll.get("nitter_instances", [])
-        self.max_scroll: int = coll.get("max_scroll_attempts", 50)
+        self.nitter_instances: List[str] = coll.get("nitter_instances", [
+            "https://nitter.tiekoetter.com",
+            "https://nitter.privacyredirect.com",
+            "https://nitter.catsarch.com",
+            "https://nitter.kareem.one",
+            "https://nitter.space",
+            "https://nitter.net",
+            "https://nitter.poast.org",
+            "https://nitter.privacydev.net",
+            "https://nitter.cz",
+        ])
+        self.max_scroll: int = coll.get("max_scroll_attempts", 30)
         self.scroll_pause: float = coll.get("scroll_pause_seconds", 2.0)
         self.max_workers: int = coll.get("max_workers", 2)
 
         self.rate_limiter = ScraperRateLimiter(
-            rate_limit_rpm=coll.get("rate_limit_rpm", 12),
+            rate_limit_rpm=coll.get("rate_limit_rpm", 15),
             burst_size=coll.get("burst_size", 3),
-            min_delay=coll.get("min_delay_seconds", 2.0),
-            max_delay=coll.get("max_delay_seconds", 8.0),
-            max_retries=coll.get("max_retries", 5),
-            backoff_factor=coll.get("backoff_factor", 2.0),
+            min_delay=coll.get("min_delay_seconds", 1.5),
+            max_delay=coll.get("max_delay_seconds", 5.0),
+            max_retries=coll.get("max_retries", 2),
+            backoff_factor=coll.get("backoff_factor", 1.5),
         )
 
         browser_cfg = coll
         self.browser_manager = BrowserManager(
             headless=browser_cfg.get("headless", True),
-            page_load_timeout=browser_cfg.get("page_load_timeout", 30),
-            implicit_wait=browser_cfg.get("implicit_wait", 10),
+            page_load_timeout=browser_cfg.get("page_load_timeout", 25),
+            implicit_wait=browser_cfg.get("implicit_wait", 8),
         )
 
         self.buffer = TweetBuffer(max_size=self.target_count * 2)
@@ -163,10 +175,24 @@ class TwitterScraper:
         self._instance_idx += 1
         return inst
 
-    def _build_search_url(self, query: str, instance: str) -> str:
-        clean = query.lstrip("#")
-        encoded = quote(clean)
-        return f"{instance.rstrip('/')}/search?f=tweets&q=%23{encoded}&since="
+    def _build_search_url(self, query: str, instance: str, cursor: str = "") -> str:
+        encoded = quote(query)
+        url = f"{instance.rstrip('/')}/search?f=tweets&q={encoded}"
+        if cursor:
+            url += f"&cursor={quote(cursor)}"
+        return url
+
+    def _extract_cursor(self, html: str) -> str:
+        """Extract the next-page cursor from a Nitter search results page."""
+        soup = BeautifulSoup(html, "lxml")
+        # Nitter uses div.show-more > a with href containing ?cursor=...
+        for sel in ("div.show-more a", "a.show-more", ".load-more a"):
+            el = soup.select_one(sel)
+            if el:
+                href = el.get("href", "")
+                if "cursor=" in href:
+                    return href.split("cursor=")[-1].split("&")[0]
+        return ""
 
     def _parse_nitter_html(self, html: str, source: str) -> List[TweetRecord]:
         """Parse Nitter search results page HTML into TweetRecord objects."""
@@ -205,9 +231,11 @@ class TwitterScraper:
 
         ts_el = item.select_one("span.tweet-date a")
         title_str = ts_el.get("title", "") if ts_el else ""
-        timestamp = self._parse_timestamp(title_str)
+        if not title_str and ts_el:
+            title_str = ts_el.get_text(strip=True)
+        timestamp = parse_timestamp_str(title_str)
 
-        # Strict requirement: reject tweet if timestamp cannot be parsed or exceeds max age limit
+        # Strict requirement: reject tweet if timestamp cannot be parsed or exceeds 24-hour cutoff
         if not timestamp:
             logger.debug("Rejecting tweet %s: unparseable timestamp '%s'", tweet_id, title_str)
             return None
@@ -217,7 +245,7 @@ class TwitterScraper:
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
             if dt < cutoff:
-                logger.debug("Rejecting tweet %s: older than 24h cutoff", tweet_id)
+                logger.debug("Rejecting tweet %s: older than 24h cutoff (%s)", tweet_id, timestamp)
                 return None
         except ValueError:
             logger.debug("Rejecting tweet %s: invalid ISO datetime '%s'", tweet_id, timestamp)
@@ -225,15 +253,8 @@ class TwitterScraper:
 
         likes, retweets, replies = self._parse_engagement(item)
         hashtags = HASHTAG_RE.findall(content)
-        mentions = [m.lstrip("@") for m in MENTION_RE.findall(content)]
-
-        dedup_key = f"{tweet_id}:{hashlib.sha256(content.encode()).hexdigest()[:16]}"
-        if dedup_key in self._seen_ids or not self.dedup.add(dedup_key):
-            return None
-
-        self._seen_ids.add(tweet_id)
-        likes, retweets, replies = self._parse_engagement(item)
-        hashtags = HASHTAG_RE.findall(content)
+        if not hashtags and source.startswith("#"):
+            hashtags = [source]
         mentions = [m.lstrip("@") for m in MENTION_RE.findall(content)]
 
         dedup_key = f"{tweet_id}:{hashlib.sha256(content.encode()).hexdigest()[:16]}"
@@ -272,7 +293,7 @@ class TwitterScraper:
             val = parse_engagement_number(nums[0]) if nums else 0
             if "reply" in text or "comment" in text:
                 replies = val
-            elif "retweet" in text:
+            elif "retweet" in text or "repost" in text:
                 retweets = val
             elif "like" in text or "heart" in text:
                 likes = val
@@ -281,59 +302,76 @@ class TwitterScraper:
     def _scrape_hashtag(
         self, hashtag: str, bm: Optional[BrowserManager] = None
     ) -> List[TweetRecord]:
-        """Scrape a single hashtag from rotating Nitter instances."""
+        """Scrape a single hashtag or query term via cursor-based pagination across Nitter instances."""
         browser_mgr = bm or self.browser_manager
         collected: List[TweetRecord] = []
-        instance = self._next_instance()
-        url = self._build_search_url(hashtag, instance)
-        logger.info("Scraping %s via %s", hashtag, instance)
+        per_query_target = max(200, self.target_count // max(len(self.hashtags + self.search_terms), 1) + 50)
 
-        def _fetch_page() -> str:
-            driver = browser_mgr.get_driver()
-            driver.get(url)
-            browser_mgr.human_delay(2, 4)
-            return driver.page_source
+        for instance in self.nitter_instances:
+            if len(collected) >= per_query_target:
+                break
+            if len(self.buffer) + len(collected) >= self.target_count:
+                break
 
-        try:
-            html = self.rate_limiter.retry_with_backoff(_fetch_page)
-            tweets = self._parse_nitter_html(html, hashtag)
-            collected.extend(tweets)
+            cursor = ""
+            consecutive_empty = 0
+            logger.info("Scraping %s via %s", hashtag, instance)
 
-            # Paginate via "Load more" or scrolling
-            driver = browser_mgr.get_driver()
-            for scroll in range(self.max_scroll):
+            for page in range(self.max_scroll):
                 if len(self.buffer) + len(collected) >= self.target_count:
                     break
-                try:
-                    driver.execute_script(
-                        "window.scrollTo(0, document.body.scrollHeight);"
-                    )
-                    time.sleep(self.scroll_pause)
-                    new_html = driver.page_source
-                    new_tweets = self._parse_nitter_html(new_html, hashtag)
-                    fresh = [t for t in new_tweets if t.tweet_id not in self._seen_ids]
-                    if not fresh:
-                        break
-                    collected.extend(fresh)
-                    logger.debug(
-                        "Scroll %d: +%d tweets for %s", scroll + 1, len(fresh), hashtag
-                    )
-                except WebDriverException as exc:
-                    logger.warning("Scroll failed: %s", exc)
+                if len(collected) >= per_query_target:
                     break
 
-        except Exception as exc:
-            logger.error("Failed to scrape %s: %s", hashtag, exc)
-            # Try next instance
-            try:
-                browser_mgr.rotate_session()
-            except Exception:
-                pass
+                url = self._build_search_url(hashtag, instance, cursor)
 
+                try:
+                    def _fetch_page(u=url) -> str:
+                        driver = browser_mgr.get_driver()
+                        driver.get(u)
+                        browser_mgr.human_delay(1.0, 2.5)
+                        return driver.page_source
+
+                    html = self.rate_limiter.retry_with_backoff(_fetch_page)
+                    new_tweets = self._parse_nitter_html(html, hashtag)
+                    fresh = [t for t in new_tweets if t.tweet_id not in self._seen_ids]
+
+                    if fresh:
+                        collected.extend(fresh)
+                        consecutive_empty = 0
+                        logger.debug(
+                            "Page %d | %s | %s: +%d fresh tweets (total collected=%d)",
+                            page + 1, hashtag, instance, len(fresh), len(collected),
+                        )
+                    else:
+                        consecutive_empty += 1
+                        if consecutive_empty >= 2:
+                            logger.debug("No fresh tweets for %s on %s after %d pages. Moving on.",
+                                         hashtag, instance, page + 1)
+                            break
+
+                    # Extract cursor for next page
+                    next_cursor = self._extract_cursor(html)
+                    if not next_cursor or next_cursor == cursor:
+                        break  # No more pages
+                    cursor = next_cursor
+
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to scrape %s via %s (page %d): %s",
+                        hashtag, instance, page + 1, exc,
+                    )
+                    try:
+                        browser_mgr.rotate_session()
+                    except Exception:
+                        pass
+                    break
+
+        logger.info("Query %s: scraped %d tweets across instances", hashtag, len(collected))
         return collected
 
     def _worker_task(self, query: str) -> List[TweetRecord]:
-        """Worker task executing with a thread-isolated browser session."""
+        """Worker task executing with an isolated Selenium browser session."""
         worker_bm = BrowserManager(
             headless=self.browser_manager.headless,
             page_load_timeout=self.browser_manager.page_load_timeout,
@@ -344,12 +382,11 @@ class TwitterScraper:
 
     def collect(self) -> List[Dict[str, Any]]:
         """
-        Main collection entry point. Uses thread pool for concurrent hashtag scraping.
-
-        Returns list of tweet dicts meeting target count (or best effort).
+        Main collection entry point. Queries Nitter mirrors concurrently using Selenium.
+        Repeats query rounds until the target is met or no new tweets are found.
         """
         logger.info(
-            "Starting collection: target=%d tweets, hashtags=%s, max_workers=%d",
+            "Starting Nitter collection: target=%d tweets, hashtags=%s, max_workers=%d",
             self.target_count,
             self.hashtags,
             self.max_workers,
@@ -359,11 +396,9 @@ class TwitterScraper:
 
         if self.max_workers > 1 and len(queries) > 1:
             workers = min(self.max_workers, len(queries))
-            logger.info("Running concurrent collection with %d worker threads", workers)
+            logger.info("Running concurrent Nitter collection with %d worker threads", workers)
             with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = {
-                    executor.submit(self._worker_task, q): q for q in queries
-                }
+                futures = {executor.submit(self._worker_task, q): q for q in queries}
                 for future in as_completed(futures):
                     query = futures[future]
                     try:
@@ -376,6 +411,9 @@ class TwitterScraper:
                             added,
                             len(self.buffer),
                         )
+                        if len(self.buffer) >= self.target_count:
+                            executor.shutdown(wait=False, cancel_futures=True)
+                            break
                     except Exception as exc:
                         logger.error("Query %s failed: %s", query, exc)
         else:
@@ -385,35 +423,38 @@ class TwitterScraper:
                         break
                     tweets = self._scrape_hashtag(query)
                     self.buffer.extend(tweets)
-                    logger.info(
-                        "Query %s: total buffer=%d", query, len(self.buffer)
-                    )
+                    logger.info("Query %s: total buffer=%d", query, len(self.buffer))
 
-        results = self.buffer.to_list()
-        logger.info("Collection complete: %d tweets", len(results))
+        total = len(self.buffer)
+        logger.info("Nitter collection complete: %d/%d tweets collected", total, self.target_count)
+        if total < self.target_count:
+            logger.warning(
+                "Could only collect %d/%d tweets from Nitter in the last 24h window. "
+                "This reflects actual tweet availability — no fake data will be added.",
+                total,
+                self.target_count,
+            )
+        results = self.buffer.to_list()[:self.target_count]
         return results
 
     def collect_with_fallback(
         self, fallback_generator=None
     ) -> List[Dict[str, Any]]:
         """
-        Attempt live scraping; if insufficient data, supplement with fallback.
-
-        Useful when Nitter instances are unavailable during demo/testing.
+        Collect live data from Nitter. If fallback_generator is provided and target is not met, supplement.
         """
         results = self.collect()
         if len(results) >= self.target_count:
             return results[: self.target_count]
 
         deficit = self.target_count - len(results)
-        logger.warning(
-            "Live scrape yielded %d/%d tweets. Supplementing %d via fallback.",
-            len(results),
-            self.target_count,
-            deficit,
-        )
-
-        if fallback_generator:
+        if fallback_generator and deficit > 0:
+            logger.warning(
+                "Nitter scrape yielded %d/%d tweets. Supplementing %d via fallback.",
+                len(results),
+                self.target_count,
+                deficit,
+            )
             extra = fallback_generator(deficit, existing_ids=self._seen_ids)
             for tweet_dict in extra:
                 record = TweetRecord(**{

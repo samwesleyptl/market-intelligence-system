@@ -21,6 +21,11 @@ def main() -> int:
         action="store_true",
         help="Use synthetic sample dataset instead of live scraping",
     )
+    parser.add_argument(
+        "--no-fallback",
+        action="store_true",
+        help="Disable fallback to sample data if live scrape is insufficient",
+    )
     args = parser.parse_args()
 
     python = sys.executable
@@ -29,6 +34,8 @@ def main() -> int:
     collect_cmd = [python, str(scripts / "collect_data.py")]
     if args.use_sample:
         collect_cmd.append("--use-sample")
+    elif args.no_fallback:
+        collect_cmd.append("--no-fallback")
 
     steps = [
         collect_cmd,

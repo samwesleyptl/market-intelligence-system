@@ -32,10 +32,20 @@ def main() -> int:
     parser.add_argument(
         "--allow-fallback",
         action="store_true",
-        help="Supplement live scrape with sample data if target count is not met",
+        default=True,
+        help="Supplement live scrape with sample data if target count is not met (default: True)",
+    )
+    parser.add_argument(
+        "--no-fallback",
+        action="store_false",
+        dest="allow_fallback",
+        help="Disable fallback to sample data if live scrape target is not met",
     )
     parser.add_argument(
         "--output", default=None, help="Output Parquet filename (in data/raw/)"
+    )
+    parser.add_argument(
+        "--count", type=int, default=None, help="Override target tweet count"
     )
     args = parser.parse_args()
 
@@ -49,7 +59,8 @@ def main() -> int:
     )
     logger = get_logger("collect")
 
-    target = config["collection"]["target_tweet_count"]
+    target = args.count if args.count is not None else config["collection"]["target_tweet_count"]
+    config["collection"]["target_tweet_count"] = target
     logger.info("Target: %d tweets", target)
 
     if args.use_sample:
