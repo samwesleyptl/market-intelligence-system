@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
@@ -14,6 +15,8 @@ from bs4 import BeautifulSoup
 from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.common.exceptions import TimeoutException, WebDriverException
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
 
 from src.collector.browser_manager import BrowserManager
 from src.collector.rate_limiter import ScraperRateLimiter
@@ -135,17 +138,12 @@ class TwitterScraper:
         self.nitter_instances: List[str] = coll.get("nitter_instances", [
             "https://nitter.tiekoetter.com",
             "https://nitter.privacyredirect.com",
-            "https://nitter.catsarch.com",
-            "https://nitter.kareem.one",
-            "https://nitter.space",
             "https://nitter.net",
-            "https://nitter.poast.org",
-            "https://nitter.privacydev.net",
-            "https://nitter.cz",
+            "https://nitter.projectsegfau.lt",
         ])
         self.max_scroll: int = coll.get("max_scroll_attempts", 30)
         self.scroll_pause: float = coll.get("scroll_pause_seconds", 2.0)
-        self.max_workers: int = coll.get("max_workers", 2)
+        self.max_workers: int = coll.get("max_workers", 4)
 
         self.rate_limiter = ScraperRateLimiter(
             rate_limit_rpm=coll.get("rate_limit_rpm", 15),
@@ -166,13 +164,16 @@ class TwitterScraper:
         self.buffer = TweetBuffer(max_size=self.target_count * 2)
         self.dedup = BloomFilterDedup(expected_items=self.target_count * 3)
         self._seen_ids: Set[str] = set()
+        self._seen_ids_lock = threading.Lock()
         self._instance_idx = 0
+        self._instance_idx_lock = threading.Lock()
 
     def _next_instance(self) -> str:
         if not self.nitter_instances:
             raise ValueError("No Nitter instances configured")
-        inst = self.nitter_instances[self._instance_idx % len(self.nitter_instances)]
-        self._instance_idx += 1
+        with self._instance_idx_lock:
+            inst = self.nitter_instances[self._instance_idx % len(self.nitter_instances)]
+            self._instance_idx += 1
         return inst
 
     def _build_search_url(self, query: str, instance: str, cursor: str = "") -> str:
@@ -218,8 +219,11 @@ class TwitterScraper:
 
         href = link_el.get("href", "")
         tweet_id = href.split("/")[-1] if href else ""
-        if not tweet_id or tweet_id in self._seen_ids:
+        if not tweet_id:
             return None
+        with self._seen_ids_lock:
+            if tweet_id in self._seen_ids:
+                return None
 
         username_el = item.select_one("a.username")
         username = username_el.get_text(strip=True).lstrip("@") if username_el else "unknown"
@@ -258,11 +262,11 @@ class TwitterScraper:
         mentions = [m.lstrip("@") for m in MENTION_RE.findall(content)]
 
         dedup_key = f"{tweet_id}:{hashlib.sha256(content.encode()).hexdigest()[:16]}"
-        if dedup_key in self._seen_ids or not self.dedup.add(dedup_key):
-            return None
-
-        self._seen_ids.add(tweet_id)
-        self._seen_ids.add(dedup_key)
+        with self._seen_ids_lock:
+            if dedup_key in self._seen_ids or not self.dedup.add(dedup_key):
+                return None
+            self._seen_ids.add(tweet_id)
+            self._seen_ids.add(dedup_key)
 
         return TweetRecord(
             tweet_id=tweet_id,
@@ -302,18 +306,17 @@ class TwitterScraper:
     def _scrape_hashtag(
         self, hashtag: str, bm: Optional[BrowserManager] = None
     ) -> List[TweetRecord]:
-        """Scrape a single hashtag or query term via cursor-based pagination across Nitter instances."""
+        """Scrape a single hashtag/query via cursor-paginated pages from the first responsive Nitter instance."""
         browser_mgr = bm or self.browser_manager
         collected: List[TweetRecord] = []
-        per_query_target = max(200, self.target_count // max(len(self.hashtags + self.search_terms), 1) + 50)
+        per_query_target = max(250, self.target_count // max(len(self.hashtags + self.search_terms), 1) + 50)
 
         for instance in self.nitter_instances:
-            if len(collected) >= per_query_target:
-                break
             if len(self.buffer) + len(collected) >= self.target_count:
                 break
 
             cursor = ""
+            pages_with_results = 0
             consecutive_empty = 0
             logger.info("Scraping %s via %s", hashtag, instance)
 
@@ -329,31 +332,45 @@ class TwitterScraper:
                     def _fetch_page(u=url) -> str:
                         driver = browser_mgr.get_driver()
                         driver.get(u)
-                        browser_mgr.human_delay(1.0, 2.5)
-                        return driver.page_source
+                        # Wait up to 12s for at least one timeline item to appear
+                        try:
+                            WebDriverWait(driver, 12).until(
+                                EC.presence_of_element_located((By.CSS_SELECTOR, "div.timeline-item"))
+                            )
+                        except TimeoutException:
+                            pass  # May be a blocked/empty page — log below
+                        src = driver.page_source
+                        items_found = src.count("timeline-item")
+                        logger.debug(
+                            "Fetched %s | title=%r | timeline-items≈%d",
+                            u, driver.title[:60], items_found,
+                        )
+                        return src
 
                     html = self.rate_limiter.retry_with_backoff(_fetch_page)
                     new_tweets = self._parse_nitter_html(html, hashtag)
-                    fresh = [t for t in new_tweets if t.tweet_id not in self._seen_ids]
 
-                    if fresh:
-                        collected.extend(fresh)
+                    if new_tweets:
+                        collected.extend(new_tweets)
+                        pages_with_results += 1
                         consecutive_empty = 0
-                        logger.debug(
-                            "Page %d | %s | %s: +%d fresh tweets (total collected=%d)",
-                            page + 1, hashtag, instance, len(fresh), len(collected),
+                        logger.info(
+                            "Page %d | %s | %s: +%d tweets (query total=%d)",
+                            page + 1, hashtag, instance, len(new_tweets), len(collected),
                         )
                     else:
                         consecutive_empty += 1
+                        logger.debug(
+                            "Page %d | %s | %s: 0 new tweets (empty=%d)",
+                            page + 1, hashtag, instance, consecutive_empty,
+                        )
                         if consecutive_empty >= 2:
-                            logger.debug("No fresh tweets for %s on %s after %d pages. Moving on.",
-                                         hashtag, instance, page + 1)
                             break
 
                     # Extract cursor for next page
                     next_cursor = self._extract_cursor(html)
                     if not next_cursor or next_cursor == cursor:
-                        break  # No more pages
+                        break  # No more pages on this instance
                     cursor = next_cursor
 
                 except Exception as exc:
@@ -367,7 +384,12 @@ class TwitterScraper:
                         pass
                     break
 
-        logger.info("Query %s: scraped %d tweets across instances", hashtag, len(collected))
+            # Continue to next instance if this one gave few results
+            # (different mirrors may cache different tweet sets)
+            if len(collected) >= per_query_target:
+                break
+
+        logger.info("Query %s: scraped %d tweets total", hashtag, len(collected))
         return collected
 
     def _worker_task(self, query: str) -> List[TweetRecord]:

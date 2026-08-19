@@ -8,6 +8,20 @@ collection:
     - "#sensex"
     - "#intraday"
     - "#banknifty"
+    - "#nifty"
+    - "#stockmarket"
+    - "#nse"
+    - "#bse"
+    - "#trading"
+    - "#indianstockmarket"
+    - "#stocks"
+    - "#niftynext50"
+    - "#midcap"
+    - "#smallcap"
+    - "#FnO"
+    - "#optionstrading"
+    - "#niftyoptions"
+    - "#bankniftyoptions"
   # Additional related search terms for broader coverage
   search_terms:
     - "nifty50"
@@ -15,6 +29,47 @@ collection:
     - "bank nifty"
     - "intraday trading india"
     - "nse bse"
+    - "reliance industries"
+    - "tata motors"
+    - "hdfc bank"
+    - "infosys stock"
+    - "tcs share"
+    - "wipro stock"
+    - "icici bank share"
+    - "sbi stock"
+    - "bajaj finance"
+    - "adani group stocks"
+    - "zomato share"
+    - "paytm stock"
+    - "nifty today"
+    - "sensex today"
+    - "market rally india"
+    - "nifty prediction"
+    - "option buying india"
+    - "nifty support resistance"
+    - "stock tips india"
+    - "breakout stocks india"
+    - "ipo india"
+    - "fii dii data"
+    - "nifty analysis"
+    - "banknifty prediction"
+    - "nifty weekly expiry"
+    - "nifty monthly expiry"
+    - "india vix"
+    - "put call ratio"
+    - "sgx nifty"
+    - "gift nifty"
+    - "nifty futures"
+    - "nifty option chain"
+    - "bull market india"
+    - "bear market india"
+    - "swing trading india"
+    - "positional trading"
+    - "nse midcap"
+    - "smallcap rally"
+    - "stock market news india"
+    - "market crash india"
+    - "market recovery india"
 
   # Rate limiting (requests per minute)
   rate_limit_rpm: 12
@@ -33,17 +88,12 @@ collection:
   scroll_pause_seconds: 2.0
   max_scroll_attempts: 50
 
-  # Nitter mirror instances (exclusive list)
+  # Nitter mirror instances (exclusive list of verified active instances)
   nitter_instances:
     - "https://nitter.tiekoetter.com"
     - "https://nitter.privacyredirect.com"
-    - "https://nitter.catsarch.com"
-    - "https://nitter.kareem.one"
-    - "https://nitter.space"
     - "https://nitter.net"
-    - "https://nitter.poast.org"
-    - "https://nitter.privacydev.net"
-    - "https://nitter.cz"
+    - "https://nitter.projectsegfau.lt"
 
   # Concurrent workers (keep low to avoid bans)
   max_workers: 2
