@@ -48,11 +48,16 @@ class SignalAggregator:
                 continue
 
             signals = group[signal_col].values.astype(float)
-            weights = group["engagement_score"].fillna(1).values.astype(float)
-            weights = weights / (weights.sum() + 1e-8)
+            raw_weights = group["engagement_score"].fillna(0).values.astype(float)
+            # Add base weight of 1.0 so zero-engagement tweets have non-zero weight
+            weights = np.maximum(raw_weights, 0.0) + 1.0
 
             mean_sig = float(np.mean(signals))
-            weighted_mean = float(np.average(signals, weights=weights))
+            if np.sum(weights) > 0:
+                weighted_mean = float(np.average(signals, weights=weights))
+            else:
+                weighted_mean = mean_sig
+
             ci_lower, ci_upper = self._bootstrap_ci(signals, weights)
 
             buckets.append({
@@ -132,10 +137,14 @@ class SignalAggregator:
             }
 
         signals = df[signal_col].values.astype(float)
-        weights = df["engagement_score"].fillna(1).values.astype(float)
-        weights = weights / (weights.sum() + 1e-8)
+        raw_weights = df["engagement_score"].fillna(0).values.astype(float)
+        weights = np.maximum(raw_weights, 0.0) + 1.0
 
-        composite = float(np.average(signals, weights=weights))
+        if np.sum(weights) > 0:
+            composite = float(np.average(signals, weights=weights))
+        else:
+            composite = float(np.mean(signals))
+
         ci_lower, ci_upper = self._bootstrap_ci(signals, weights)
         bullish_pct = float((df["net_sentiment"] > 0).mean())
 
@@ -181,8 +190,11 @@ class SignalAggregator:
             sample = signals[idx]
             if weights is not None:
                 w = weights[idx]
-                w = w / (w.sum() + 1e-8)
-                boot_means.append(float(np.average(sample, weights=w)))
+                w_sum = np.sum(w)
+                if w_sum > 0:
+                    boot_means.append(float(np.average(sample, weights=w)))
+                else:
+                    boot_means.append(float(np.mean(sample)))
             else:
                 boot_means.append(float(np.mean(sample)))
 

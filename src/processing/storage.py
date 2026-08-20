@@ -80,9 +80,16 @@ class ParquetStorage:
         logger.info("Loaded %d rows from %s", len(df), path)
         return df
 
+    def load_latest_raw(self) -> pd.DataFrame:
+        """Load most recent raw dataset by modification time."""
+        files = sorted(self.raw_dir.glob("*.parquet"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not files:
+            raise FileNotFoundError("No raw Parquet files found")
+        return self.load(files[0])
+
     def load_latest_processed(self) -> pd.DataFrame:
-        """Load most recent processed dataset."""
-        files = sorted(self.processed_dir.glob("*.parquet"), reverse=True)
+        """Load most recent processed dataset by modification time."""
+        files = sorted(self.processed_dir.glob("*.parquet"), key=lambda p: p.stat().st_mtime, reverse=True)
         if not files:
             raise FileNotFoundError("No processed Parquet files found")
         return self.load(files[0])

@@ -1,121 +1,121 @@
 {
   "composite_market_signal": {
-    "composite_signal": 0.0769909778613906,
-    "ci_lower": 0.03016756554404625,
-    "ci_upper": 0.12631133528146654,
+    "composite_signal": 0.1774049436357471,
+    "ci_lower": 0.14386775761925813,
+    "ci_upper": 0.21634188522031395,
     "confidence_level": 0.95,
     "direction": "BULLISH",
-    "bullish_pct": 0.20342396777442096,
-    "sample_size": 1986,
+    "bullish_pct": 0.366,
+    "sample_size": 2000,
     "interpretation": "Statistically significant bullish sentiment"
   },
   "top_tfidf_terms": [
     {
-      "term": "sensex",
-      "weight": 0.04019614323573934
-    },
-    {
-      "term": "intraday",
-      "weight": 0.03998892038288478
-    },
-    {
-      "term": "nifty50",
-      "weight": 0.03889424599436807
-    },
-    {
-      "term": "stockmarket",
-      "weight": 0.0324056181843606
-    },
-    {
-      "term": "banknifty",
-      "weight": 0.0321431410873706
-    },
-    {
-      "term": "bse",
-      "weight": 0.031323457788721865
-    },
-    {
-      "term": "nse",
-      "weight": 0.03125350822445941
-    },
-    {
-      "term": "market",
-      "weight": 0.031062378454262348
-    },
-    {
-      "term": "moneycontrol",
-      "weight": 0.027931886925346844
-    },
-    {
-      "term": "zerodha",
-      "weight": 0.027414286649028605
-    },
-    {
-      "term": "groww_in",
-      "weight": 0.027216148934065622
-    },
-    {
-      "term": "nseindia",
-      "weight": 0.02704016726182678
-    },
-    {
-      "term": "bseindia",
-      "weight": 0.026100971791447946
-    },
-    {
-      "term": "today",
-      "weight": 0.025511380545467807
-    },
-    {
-      "term": "in",
-      "weight": 0.025249179018475953
-    },
-    {
       "term": "on",
-      "weight": 0.025126328657095357
+      "weight": 0.024619407624797782
     },
     {
       "term": "for",
-      "weight": 0.021073685079151246
+      "weight": 0.0241091277230579
     },
     {
       "term": "nifty",
-      "weight": 0.020224363346746908
+      "weight": 0.02265758726382602
     },
     {
-      "term": "the",
-      "weight": 0.019813417116417677
-    },
-    {
-      "term": "bullish",
-      "weight": 0.01847114613951075
-    },
-    {
-      "term": "options",
-      "weight": 0.01823800922637483
-    },
-    {
-      "term": "showing",
-      "weight": 0.016271569424271347
-    },
-    {
-      "term": "breakout",
-      "weight": 0.016165044102171896
-    },
-    {
-      "term": "range",
-      "weight": 0.015913614475514825
+      "term": "at",
+      "weight": 0.020946251345982065
     },
     {
       "term": "trading",
-      "weight": 0.015525794527835087
+      "weight": 0.020871037464618124
+    },
+    {
+      "term": "intraday",
+      "weight": 0.020653467695143885
+    },
+    {
+      "term": "in",
+      "weight": 0.020227732507210817
+    },
+    {
+      "term": "nifty50",
+      "weight": 0.019578808862557077
+    },
+    {
+      "term": "market",
+      "weight": 0.018643389036617806
+    },
+    {
+      "term": "sensex",
+      "weight": 0.017523292063418884
+    },
+    {
+      "term": "and",
+      "weight": 0.017141548016454736
+    },
+    {
+      "term": "today",
+      "weight": 0.01626419296506241
+    },
+    {
+      "term": "midcap",
+      "weight": 0.016065881672008148
+    },
+    {
+      "term": "stocks",
+      "weight": 0.015810150749175605
+    },
+    {
+      "term": "nse",
+      "weight": 0.015336799611657745
+    },
+    {
+      "term": "indianstockmarket",
+      "weight": 0.015063860403935482
+    },
+    {
+      "term": "bse",
+      "weight": 0.014962083478985129
+    },
+    {
+      "term": "towards",
+      "weight": 0.014905220785349579
+    },
+    {
+      "term": "optionstrading",
+      "weight": 0.014847380431386312
+    },
+    {
+      "term": "bankniftyoptions",
+      "weight": 0.01481566786063641
+    },
+    {
+      "term": "niftyoptions",
+      "weight": 0.014354293608222057
+    },
+    {
+      "term": "livemint",
+      "weight": 0.013955956861889858
+    },
+    {
+      "term": "bullish",
+      "weight": 0.013862599366899066
+    },
+    {
+      "term": "banknifty",
+      "weight": 0.013825759162855764
+    },
+    {
+      "term": "moneycontrol",
+      "weight": 0.013695737400678911
     }
   ],
   "summary_stats": {
-    "total_tweets": 1986,
-    "mean_sentiment": 0.06545820745216516,
-    "mean_signal": 0.03984777251430631,
-    "bullish_pct": 0.20342396777442096,
-    "hindi_content_pct": 0.12739174219536759
+    "total_tweets": 2000,
+    "mean_sentiment": 0.2725,
+    "mean_signal": 0.16649173301268785,
+    "bullish_pct": 0.366,
+    "hindi_content_pct": 0.122
   }
 }

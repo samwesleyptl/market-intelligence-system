@@ -63,15 +63,17 @@ def main() -> int:
     config["collection"]["target_tweet_count"] = target
     logger.info("Target: %d tweets", target)
 
+    max_age_hours = config["collection"].get("max_age_hours", 24)
+
     if args.use_sample:
-        logger.info("Generating %d sample tweets (demo mode)", target)
-        records = generate_sample_tweets(count=target)
+        logger.info("Generating %d sample tweets (demo mode) strictly from last %dh", target, max_age_hours)
+        records = generate_sample_tweets(count=target, max_age_hours=max_age_hours)
         source_label = "sample"
     else:
         scraper = TwitterScraper(config)
         if args.allow_fallback:
             fallback_fn = lambda n, existing_ids: generate_sample_tweets(
-                count=n, existing_ids=existing_ids
+                count=n, existing_ids=existing_ids, max_age_hours=max_age_hours
             )
             source_label = "live_scraper+sample_fallback"
         else:
@@ -79,6 +81,7 @@ def main() -> int:
             source_label = "live_scraper"
 
         records = scraper.collect_with_fallback(fallback_generator=fallback_fn)
+
 
     storage = ParquetStorage(config)
     path = storage.save_raw(records, filename=args.output)
