@@ -1,6 +1,6 @@
 {
   "total_tweets": 2000,
   "target": 2000,
-  "output_file": "data\\raw\\raw_tweets_20260820_142353.parquet",
-  "source": "sample"
+  "output_file": "data/raw/raw_tweets_20260820_095926.parquet",
+  "source": "live_scraper+sample_fallback"
 }
